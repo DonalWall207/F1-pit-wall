@@ -58,7 +58,9 @@ Known limits to improve next: linear wear (no tyre cliff), a single fuel constan
 `.github/workflows/debrief.yml` runs every Monday morning, plus on demand from the Actions tab:
 tests → build the latest race → commit the new pages → deploy to GitHub Pages.
 
-**One-time setup:** repo **Settings → Pages → Source: GitHub Actions**.
+**One-time setup:**
+1. Repo **Settings → Pages → Source: GitHub Actions**.
+2. FastF1 (3.9+) needs a Formula 1 account to download timing data. Add two repo secrets under **Settings → Secrets and variables → Actions**: `F1_USERNAME` and `F1_PASSWORD`. Locally, FastF1 asks you to sign in once and saves the login.
 
 ## Project layout
 ```
