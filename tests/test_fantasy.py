@@ -25,8 +25,13 @@ def test_more_budget_never_worse(pool):
 
 
 def test_exclude_and_must_have(pool):
-    t = optimise(pool, budget=100, must_have=["Driver L"], exclude=["Team 1"])
-    assert "Driver L" in t.drivers and "Team 1" not in t.constructors
+    t = optimise(pool, budget=100, must_have=["Fernando Alonso"], exclude=["Red Bull"])
+    assert "Fernando Alonso" in t.drivers and "Red Bull" not in t.constructors
+
+
+def test_unknown_name_is_an_error(pool):
+    with pytest.raises(ValueError, match="Unknown"):
+        optimise(pool, budget=100, must_have=["Not A Driver"])
 
 
 def test_impossible_budget(pool):

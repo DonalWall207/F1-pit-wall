@@ -1,4 +1,4 @@
-# 🏁 pit-wall
+# F1-pit-wall
 
 Automated Formula 1 race analysis: post-race debriefs, a tyre strategy model and an F1 Fantasy team optimiser. Built with Python, FastF1 and GitHub Actions.
 

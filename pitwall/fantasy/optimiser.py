@@ -55,6 +55,9 @@ def optimise(df: pd.DataFrame, budget: float = 100.0, n_drivers: int = 5,
 
     lb, ub = np.zeros(n + m), np.ones(n + m)
     names = df["name"].to_numpy()
+    unknown = sorted((set(must_have or []) | set(exclude or [])) - set(names))
+    if unknown:
+        raise ValueError(f"Unknown name(s), check spelling against the CSV: {', '.join(unknown)}")
     ub[:n][np.isin(names, list(exclude or []))] = 0
     lb[:n][np.isin(names, list(must_have or []))] = 1
 
