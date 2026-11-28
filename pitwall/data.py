@@ -5,6 +5,7 @@ are fast and we stay polite to the free data services.
 """
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
@@ -27,8 +28,33 @@ def load_session(year: int, event: int | str, kind: str = "R", telemetry: bool =
     `kind` is FastF1's identifier: "R" race, "Q" quali, "S" sprint, "FP1".. etc."""
     enable_cache()
     session = fastf1.get_session(year, event, kind)
-    session.load(laps=True, telemetry=telemetry, weather=False, messages=False)
+    # FastF1 logs download/parse failures instead of raising, then later fails with a vague
+    # "data not loaded" error. Capture its log so the real reason ends up in the exception.
+    problems = _LogCapture()
+    log = logging.getLogger("fastf1")
+    log.addHandler(problems)
+    try:
+        session.load(laps=True, telemetry=telemetry, weather=False, messages=False)
+    finally:
+        log.removeHandler(problems)
+    try:
+        session.laps
+    except Exception as exc:
+        detail = " | ".join(problems.messages[-4:]) or "no log output"
+        raise RuntimeError(f"{year} {event} {kind}: FastF1 could not load laps. {detail}") from exc
     return session
+
+
+class _LogCapture(logging.Handler):
+    def __init__(self):
+        super().__init__(level=logging.WARNING)
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        msg = record.getMessage()
+        if record.exc_info and record.exc_info[1] is not None:
+            msg += f" ({type(record.exc_info[1]).__name__}: {record.exc_info[1]})"
+        self.messages.append(msg.replace("\n", " ")[:300])
 
 
 def schedule(year: int) -> pd.DataFrame:
