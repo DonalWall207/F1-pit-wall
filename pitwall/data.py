@@ -40,9 +40,30 @@ def load_session(year: int, event: int | str, kind: str = "R", telemetry: bool =
     try:
         session.laps
     except Exception as exc:
-        detail = " | ".join(problems.messages[-4:]) or "no log output"
-        raise RuntimeError(f"{year} {event} {kind}: FastF1 could not load laps. {detail}") from exc
+        detail = " | ".join(problems.messages[-3:]) or "no log output"
+        raise RuntimeError(f"{year} {event} {kind}: FastF1 could not load laps. "
+                           f"{_probe_livetiming(session)} | {detail}") from exc
     return session
+
+
+def _probe_livetiming(session) -> str:
+    """HTTP status of the timing server and its mirror, to explain a failed load."""
+    try:
+        from fastf1 import _api
+        from fastf1.req import Cache
+        path = getattr(session, "api_path", None)
+        if not path:
+            return "probe: session has no api_path"
+        out = []
+        for label, base in (("livetiming", _api.base_url), ("mirror", _api.base_url_mirror)):
+            try:
+                r = Cache.requests_get(base + path + "SessionInfo.json", headers=_api.headers)
+                out.append(f"{label} HTTP {r.status_code}")
+            except Exception as exc:
+                out.append(f"{label} {type(exc).__name__}: {str(exc)[:120]}")
+        return "probe: " + ", ".join(out)
+    except Exception as exc:
+        return f"probe failed: {type(exc).__name__}: {exc}"
 
 
 class _LogCapture(logging.Handler):
