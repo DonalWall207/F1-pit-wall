@@ -55,12 +55,20 @@ Known limits to improve next: linear wear (no tyre cliff), a single fuel constan
 
 ## Automation
 
-`.github/workflows/debrief.yml` runs every Monday morning, plus on demand from the Actions tab:
-tests → build the latest race → commit the new pages → deploy to GitHub Pages.
+F1's timing server blocks cloud IPs (GitHub Actions gets HTTP 403), so the work is split:
+
+- **Your PC** downloads the data and builds the pages: `python scripts/update_site.py` builds up to 6 missing races, commits and pushes. Use `--max 30` to backfill a season. Log: `logs/update_site.log`.
+- **GitHub** (`.github/workflows/debrief.yml`) runs the tests and publishes `site/` to GitHub Pages on every push to `main`.
 
 **One-time setup:**
 1. Repo **Settings → Pages → Source: GitHub Actions**.
-2. FastF1 (3.9+) needs a Formula 1 account to download timing data. Add two repo secrets under **Settings → Secrets and variables → Actions**: `F1_USERNAME` and `F1_PASSWORD`. Locally, FastF1 asks you to sign in once and saves the login.
+2. FastF1 (3.9+) needs a Formula 1 account. Run any build once in a terminal and sign in when asked; the login is saved.
+3. Schedule the update weekly (Mondays 09:00) with Windows Task Scheduler. In PowerShell, from the repo folder:
+   ```powershell
+   $py = (Get-Command python).Source
+   schtasks /Create /TN "F1 pit-wall update" /SC WEEKLY /D MON /ST 09:00 /F /TR "cmd /c cd /d `"$PWD`" && `"$py`" scripts\update_site.py"
+   ```
+   Run it now with `schtasks /Run /TN "F1 pit-wall update"`. If the PC was off, the next run catches up, since it builds every missing race.
 
 ## Project layout
 ```
@@ -71,6 +79,7 @@ pitwall/
   strategy/model.py    tyre models, strategy search, undercut calc
   strategy/analyse.py  CLI
   fantasy/optimiser.py team optimiser (SciPy MILP)
+scripts/update_site.py build missing races locally, commit, push
 site/                  generated GitHub Pages site
 tests/                 offline tests with synthetic race data
 ```

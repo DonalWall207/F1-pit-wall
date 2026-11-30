@@ -1,26 +1,22 @@
-name: Race debrief
+name: Publish site
+
+# Race pages are built locally by scripts/update_site.py, because F1's timing
+# server blocks GitHub's IPs (HTTP 403). This workflow tests the code and
+# publishes whatever is in site/ to GitHub Pages.
 
 on:
-  schedule:
-    - cron: "17 6 * * 1"   # Mondays 06:17 UTC, after every race weekend
-    - cron: "17 6 * * 3"   # Wednesdays: retry/backfill anything the Monday run missed
+  push:
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      year:
-        description: "Season (blank = current)"
-        required: false
-      round:
-        description: "Round number (blank = every finished race not yet built)"
-        required: false
 
 permissions:
-  contents: write
+  contents: read
   pages: write
   id-token: write
 
 concurrency:
-  group: debrief
-  cancel-in-progress: false
+  group: pages
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -34,72 +30,17 @@ jobs:
       - run: pip install -r requirements.txt -r requirements-dev.txt
       - run: pytest -q
 
-  build:
-    needs: test
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-          cache: pip
-      - run: pip install -r requirements.txt
-
-      - name: Restore FastF1 cache
-        uses: actions/cache@v4
-        with:
-          path: cache
-          key: fastf1-${{ github.run_id }}
-          restore-keys: fastf1-
-
-      - name: Check F1 account secrets
-        env:
-          F1_USERNAME: ${{ secrets.F1_USERNAME }}
-          F1_PASSWORD: ${{ secrets.F1_PASSWORD }}
-        run: |
-          if [ -z "$F1_USERNAME" ] || [ -z "$F1_PASSWORD" ]; then
-            echo "::error::FastF1 needs an F1 account to download timing data. Add repo secrets F1_USERNAME and F1_PASSWORD (Settings -> Secrets and variables -> Actions)."
-            exit 1
-          fi
-
-      - name: Build debrief
-        env:
-          YEAR: ${{ inputs.year }}
-          ROUND: ${{ inputs.round }}
-          F1_USERNAME: ${{ secrets.F1_USERNAME }}
-          F1_PASSWORD: ${{ secrets.F1_PASSWORD }}
-          FASTF1_AUTH_METHOD: password
-        run: |
-          ARGS=""
-          if [ -n "$YEAR" ]; then ARGS="$ARGS --year $YEAR"; fi
-          if [ -n "$ROUND" ]; then ARGS="$ARGS --round $ROUND"; else ARGS="$ARGS --missing"; fi
-          python -m pitwall.debrief.build $ARGS
-
-      - name: Commit new pages
-        run: |
-          git config user.name "pit-wall bot"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add site
-          if git diff --cached --quiet; then
-            echo "No site changes."
-          else
-            git commit -m "Debrief: update site"
-            git pull --rebase origin "${GITHUB_REF_NAME}"
-            git push origin "HEAD:${GITHUB_REF_NAME}"
-          fi
-
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v4
-        with:
-          path: site
-
   deploy:
-    needs: build
+    needs: test
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@v5
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
       - id: deployment
         uses: actions/deploy-pages@v4
