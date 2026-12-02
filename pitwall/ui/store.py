@@ -46,9 +46,14 @@ def next_event(year: int):
 
 
 @st.cache_data(ttl=3600, show_spinner="Fetching season results...")
+def _results(year: int, kind: str) -> pd.DataFrame:
+    return data.season_results(year, kind)  # raises on failure, so failures aren't cached
+
+
 def results(year: int, kind: str = "race") -> pd.DataFrame:
+    """Season results, or an empty frame if the API can't be reached right now."""
     try:
-        return data.season_results(year, kind)
+        return _results(year, kind)
     except Exception:
         return pd.DataFrame()
 
@@ -149,4 +154,33 @@ def line_styles(codes: list[str], year: int) -> dict[str, dict]:
         n = seen.get(p["team"], 0)
         seen[p["team"]] = n + 1
         out[c] = {"color": p["colour"], "dash": "solid" if n == 0 else "dot"}
+    return out
+
+
+# ------------------------------------------------------------------ circuits and sessions
+
+def _now_utc() -> pd.Timestamp:
+    return pd.Timestamp.now(tz="UTC").tz_localize(None)
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def event_at(year: int, location: str) -> dict | None:
+    """The `year` event held at the circuit called `location`, if its race has already run."""
+    try:
+        m = data.match_event(data.schedule(year), location)
+    except Exception:
+        return None
+    if m is None or pd.isna(m["Session5DateUtc"]) or pd.Timestamp(m["Session5DateUtc"]) > _now_utc():
+        return None
+    return m.to_dict()
+
+
+def past_sessions(event) -> list[str]:
+    """Names of the event's sessions that have already started, in weekend order."""
+    out = []
+    for n in range(1, 6):
+        name, when = event.get(f"Session{n}"), event.get(f"Session{n}DateUtc")
+        if isinstance(name, str) and name and when is not None and not pd.isna(when) \
+                and pd.Timestamp(when) < _now_utc():
+            out.append(name)
     return out

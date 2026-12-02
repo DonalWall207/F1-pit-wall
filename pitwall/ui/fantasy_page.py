@@ -1,18 +1,16 @@
 """Fantasy optimiser: pick the best team under budget and show it as cards, with a value chart."""
 from __future__ import annotations
 
-from pathlib import Path
-
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
 from pitwall import season
+from pitwall.fantasy import sources
 from pitwall.fantasy.optimiser import optimise
 from pitwall.ui import store
 from pitwall.ui.theme import card_grid, chart, driver_card, header, team_card, tiles
 
-DEFAULT_CSV = Path(__file__).resolve().parents[2] / "data" / "fantasy.csv"
 GREY = "#8A8A96"
 
 
@@ -37,6 +35,80 @@ def form_points(pool: pd.DataFrame, year: int, last: int) -> pd.Series:
     return pd.Series(out, dtype=float).reindex(pool.index)
 
 
+@st.cache_data(ttl=6 * 3600, show_spinner="Fetching prices from the F1 Fantasy game...")
+def feed_prices() -> tuple[pd.DataFrame, pd.Timestamp | None]:
+    return sources.fetch_feed()
+
+
+SOURCES = {
+    "saved": "My saved prices",
+    "feed": "F1 Fantasy game",
+    "upload": "Upload a CSV",
+    "example": "Example (made-up numbers)",
+}
+
+
+def prices_panel(year: int) -> pd.DataFrame | None:
+    """Pick where prices come from, optionally fill points from real form, edit, and save."""
+    saved = sources.load_saved()
+    options = (["saved"] if saved is not None else []) + ["feed", "upload", "example"]
+    with st.expander("Prices and points predictions", expanded=saved is None, icon=":material/table_edit:"):
+        src = st.segmented_control("Prices from", options, default=options[0], format_func=SOURCES.get,
+                                   key="price_source") or options[0]
+        note = ""
+        if src == "saved":
+            pool = saved
+            note = f"Your table from {sources.SAVED.relative_to(sources.ROOT).as_posix()}."
+        elif src == "feed":
+            try:
+                pool, stamp = feed_prices()
+            except Exception as exc:
+                st.error(f"Couldn't reach the F1 Fantasy feed ({exc}). Try another source.")
+                return None
+            age = (pd.Timestamp.utcnow().tz_localize(None) - stamp).days if stamp is not None else None
+            note = (f"Prices from the F1 Fantasy game's public feed, last updated {stamp:%d %b %Y}."
+                    if stamp is not None else "Prices from the F1 Fantasy game's public feed.")
+            if age is not None and age > 14:
+                st.warning(f"The game's feed hasn't updated for {age} days, so prices may be out of date. "
+                           "Check them against the game, edit any that changed, then save.",
+                           icon=":material/schedule:")
+        elif src == "upload":
+            up = st.file_uploader("CSV with columns name, type, price, expected_points", type="csv")
+            if up is None:
+                st.info("Choose a CSV file to load.")
+                return None
+            pool = sources.clean(pd.read_csv(up, comment="#"))
+        else:
+            pool = sources.load_example()
+            note = "Made-up example numbers."
+
+        blank = pool["expected_points"].isna().all()
+        pts = st.radio("Expected points from", ["Table values", "Real season form"],
+                       index=1 if blank else 0, horizontal=True, key=f"pts_{src}",
+                       help="Real season form uses each driver's and team's average real championship points "
+                            "per weekend (sprints included). It's a rough guide, since fantasy scoring is different.")
+        if pts == "Real season form":
+            last = st.slider("Average over the last N races", 1, 10, 5)
+            form = form_points(pool, year, last)
+            missing = pool.loc[form.isna(), "name"].tolist()
+            pool["expected_points"] = form.fillna(pool["expected_points"]).round(1)
+            if missing:
+                note += f" No season data for {', '.join(missing)}."
+        pool["expected_points"] = pool["expected_points"].fillna(0.0)
+
+        pool = st.data_editor(pool, num_rows="dynamic", width="stretch", hide_index=True, key=f"pool_{src}_{pts}",
+                              column_config={
+                                  "type": st.column_config.SelectboxColumn(options=["driver", "constructor"], required=True),
+                                  "price": st.column_config.NumberColumn("price ($M)", format="%.1f"),
+                                  "expected_points": st.column_config.NumberColumn("expected points", format="%.1f")})
+        c1, c2 = st.columns([1, 3])
+        if c1.button("Save as my prices", icon=":material/save:", width="stretch"):
+            path = sources.save(pool)
+            st.toast(f"Saved to {path.relative_to(sources.ROOT).as_posix()}", icon=":material/check:")
+        c2.caption(note + " Edit any cell, then save to keep your table for next time.")
+    return sources.clean(pool)
+
+
 def person_for(year: int, name: str) -> dict:
     p = store.person_by_name(year, name)
     if p:
@@ -51,25 +123,9 @@ def page() -> None:
     header("Fantasy optimiser", "Build the best team",
            "The highest expected score under the budget, with the best driver to boost")
 
-    with st.expander("Prices and points predictions", expanded=False, icon=":material/table_edit:"):
-        upload = st.file_uploader("Load your own CSV (name, type, price, expected_points)", type="csv")
-        pool = pd.read_csv(upload if upload else DEFAULT_CSV, comment="#")
-        src = st.radio("Expected points from", ["My table", "Real season form"], horizontal=True,
-                       help="Real season form uses each driver's and team's average real championship points "
-                            "per weekend (sprints included). It is a rough guide, since fantasy scoring is different.")
-        if src == "Real season form":
-            last = st.slider("Average over the last N races", 1, 10, 5)
-            form = form_points(pool, year, last)
-            missing = pool.loc[form.isna(), "name"].tolist()
-            pool["expected_points"] = form.fillna(pool["expected_points"]).round(1)
-            if missing:
-                st.caption(f"No season data for {', '.join(missing)}: kept the table value.")
-        pool = st.data_editor(pool, num_rows="dynamic", width="stretch", hide_index=True, key=f"pool_{src}",
-                              column_config={
-                                  "type": st.column_config.SelectboxColumn(options=["driver", "constructor"], required=True),
-                                  "price": st.column_config.NumberColumn("price ($M)", format="%.1f"),
-                                  "expected_points": st.column_config.NumberColumn("expected points", format="%.1f")})
-        st.caption("The default table uses made-up numbers. Replace them with real prices from the game.")
+    pool = prices_panel(year)
+    if pool is None or pool.empty:
+        return
 
     c1, c2, c3, c4 = st.columns(4)
     budget = c1.number_input("Budget ($M)", value=100.0, step=0.5)
@@ -90,7 +146,7 @@ def page() -> None:
 
     boosted_row = clean[clean["name"] == team.boosted].iloc[0]
     tiles([
-        ("Expected points", f"{team.expected_points:.1f}", f"boost included"),
+        ("Expected points", f"{team.expected_points:.1f}", "boost included"),
         ("Team cost", f"${team.cost:.1f}M", f"of ${budget:g}M"),
         ("Left in the bank", f"${budget - team.cost:.1f}M", ""),
         ("Boost", f"{boost:g}x {person_for(year, team.boosted)['last']}",

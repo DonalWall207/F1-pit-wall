@@ -12,7 +12,27 @@ from pathlib import Path
 import fastf1
 import pandas as pd
 
-CACHE_DIR = Path(os.environ.get("PITWALL_CACHE", Path(__file__).resolve().parent.parent / "cache"))
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _load_dotenv() -> None:
+    """Read F1_USERNAME / F1_PASSWORD (and any other settings) from the repo's .env file.
+
+    Values already set in the real environment win. Empty values are ignored so a
+    blank template doesn't count as configured.
+    """
+    try:
+        from dotenv import dotenv_values
+    except ImportError:
+        return
+    for key, value in dotenv_values(ROOT / ".env").items():
+        if value and not os.environ.get(key):
+            os.environ[key] = value
+
+
+_load_dotenv()
+CACHE_DIR = Path(os.environ.get("PITWALL_CACHE", ROOT / "cache"))
+
 
 def enable_cache() -> None:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -112,6 +132,40 @@ def schedule(year: int) -> pd.DataFrame:
     return fastf1.get_event_schedule(year, include_testing=False)
 
 
+# Location names that refer to the same circuit in different seasons.
+_CIRCUIT_ALIASES = {
+    "monte carlo": "monaco", "yas island": "yas marina", "miami gardens": "miami",
+    "singapore": "marina bay", "spa": "spa-francorchamps", "bahrain": "sakhir",
+    "interlagos": "sao paulo", "losail": "lusail", "montmelo": "barcelona", "catalunya": "barcelona",
+    "le castellet": "paul ricard", "portimao": "algarve", "sochi": "sochi", "mugello": "mugello",
+}
+
+
+def circuit_key(location: str) -> str:
+    """Normalised circuit name: lower case, no accents, known aliases merged."""
+    import unicodedata
+    k = unicodedata.normalize("NFKD", str(location)).encode("ascii", "ignore").decode().lower().strip()
+    return _CIRCUIT_ALIASES.get(k, k)
+
+
+def match_event(sched: pd.DataFrame, location: str, country: str | None = None) -> pd.Series | None:
+    """The event in `sched` held at the same circuit as `location`, or None.
+
+    Location names drift between seasons ('Miami' / 'Miami Gardens', 'Yas Island' /
+    'Yas Marina', accents), so names are normalised and aliased, then fuzzy-matched.
+    """
+    import difflib
+    key = circuit_key(location)
+    keys = sched["Location"].map(circuit_key)
+    exact = sched[keys == key]
+    if len(exact):
+        return exact.iloc[0]
+    scores = keys.map(lambda k: difflib.SequenceMatcher(None, k, key).ratio())
+    if len(scores) and scores.max() >= 0.8:
+        return sched.loc[scores.idxmax()]
+    return None
+
+
 def completed_events(year: int, now: pd.Timestamp | None = None) -> pd.DataFrame:
     """Schedule rows for weekends whose race has already started."""
     sched = schedule(year)
@@ -137,6 +191,19 @@ def _ergast():
     return Ergast(result_type="pandas", auto_cast=True)
 
 
+def _with_retry(fetch, *args, tries: int = 3, **kwargs):
+    """Call a Jolpica request, waiting and retrying if the API says we're going too fast (HTTP 429)."""
+    import time
+    for attempt in range(tries):
+        try:
+            return fetch(*args, **kwargs)
+        except Exception as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if status != 429 or attempt == tries - 1:
+                raise
+            time.sleep(2 * (attempt + 1))
+
+
 def _all_pages(resp) -> pd.DataFrame:
     """Flatten a multi-race Ergast response (it pages at 100 rows) into one frame."""
     frames = []
@@ -144,7 +211,7 @@ def _all_pages(resp) -> pd.DataFrame:
         for (_, race), content in zip(resp.description.iterrows(), resp.content):
             frames.append(content.assign(round=int(race["round"]), raceName=race["raceName"]))
         try:
-            resp = resp.get_next_result_page()
+            resp = _with_retry(resp.get_next_result_page)
         except ValueError:  # no more pages
             break
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
@@ -155,16 +222,16 @@ def season_results(year: int, kind: str = "race") -> pd.DataFrame:
     e = _ergast()
     fetch = {"race": e.get_race_results, "sprint": e.get_sprint_results,
              "qualifying": e.get_qualifying_results}[kind]
-    return _all_pages(fetch(year, limit=100))
+    return _all_pages(_with_retry(fetch, year, limit=100))
 
 
 def driver_standings(year: int) -> pd.DataFrame:
-    resp = _ergast().get_driver_standings(year)
+    resp = _with_retry(_ergast().get_driver_standings, year)
     return resp.content[0] if resp.content else pd.DataFrame()
 
 
 def constructor_standings(year: int) -> pd.DataFrame:
-    resp = _ergast().get_constructor_standings(year)
+    resp = _with_retry(_ergast().get_constructor_standings, year)
     return resp.content[0] if resp.content else pd.DataFrame()
 
 

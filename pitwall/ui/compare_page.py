@@ -1,7 +1,6 @@
 """Head-to-head: fastest-lap telemetry, track dominance, lap times and the season record of two drivers."""
 from __future__ import annotations
 
-import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -12,12 +11,8 @@ from pitwall.compare import (fastest_lap_telemetry, format_laptime, lap_times, m
                              sector_times, time_delta)
 from pitwall.data import SignInRequired
 from pitwall.ui import store
+from pitwall.ui.charts import add_corner_markers, circuit, track_figure
 from pitwall.ui.theme import chart, driver_card, esc, header, safe_colour, tiles
-
-
-def rotate(x, y, degrees: float):
-    a = np.deg2rad(degrees)
-    return x * np.cos(a) - y * np.sin(a), x * np.sin(a) + y * np.cos(a)
 
 
 def h2h_html(rows: list[tuple[str, float, float, str]], col_a: str, col_b: str) -> str:
@@ -47,9 +42,7 @@ def page() -> None:
     labels = {int(r.RoundNumber): f"R{int(r.RoundNumber)} · {r.EventName}" for r in events.itertuples()}
     rnd = c1.selectbox("Event", list(labels)[::-1], format_func=labels.get, key=f"cmp_round_{year}")
     row = events[events["RoundNumber"] == rnd].iloc[0]
-    kinds = [row[f"Session{n}"] for n in range(1, 6)
-             if isinstance(row.get(f"Session{n}"), str) and row[f"Session{n}"]
-             and pd.Timestamp(row[f"Session{n}DateUtc"]) < pd.Timestamp.now(tz="UTC").tz_localize(None)]
+    kinds = store.past_sessions(row)
     kind = c2.selectbox("Session", kinds, index=kinds.index("Qualifying") if "Qualifying" in kinds else len(kinds) - 1)
 
     try:
@@ -100,33 +93,15 @@ def page() -> None:
     items.append(("Top speed", f"{tel_a['Speed'].max():.0f} / {tel_b['Speed'].max():.0f}", f"km/h · {a} / {b}"))
     tiles(items)
 
+    corners, rotation = circuit(ses)
     t1, t2, t3, t4 = st.tabs(["Track dominance", "Telemetry", "Lap times", "Season head to head"])
 
     with t1:
         if {"X", "Y"} <= set(tel_a):
             track, gains = minisector_dominance(tel_a, tel_b)
-            try:
-                rot = float(ses.get_circuit_info().rotation)
-            except Exception:
-                rot = 0.0
-            x, y = rotate(track["X"].to_numpy(), track["Y"].to_numpy(), rot)
-            track["Xr"], track["Yr"] = x, y
-            fig = go.Figure()
-            fig.add_trace(go.Scatter(x=x, y=y, mode="lines", line=dict(color="#000", width=16),
-                                     hoverinfo="skip", showlegend=False))
-            shown = set()
-            for sec, d in track.groupby("Sector"):
-                nxt = track[track["Sector"] == sec + 1].head(1)
-                d = pd.concat([d, nxt])
-                who = int(d["Faster"].iloc[0])
-                code, colour = (a, col_a) if who == 0 else (b, col_b)
-                fig.add_trace(go.Scatter(x=d["Xr"], y=d["Yr"], mode="lines", line=dict(color=colour, width=9),
-                                         name=code, legendgroup=code, showlegend=code not in shown,
-                                         hovertemplate=f"Mini-sector {sec + 1}: {code} by {abs(gains[sec]):.3f}s<extra></extra>"))
-                shown.add(code)
-            fig.update_xaxes(visible=False)
-            fig.update_yaxes(visible=False, scaleanchor="x", scaleratio=1)
-            fig.update_layout(legend=dict(orientation="h", y=1.02, font=dict(size=15)))
+            fig = track_figure(tel_a, rotation, corners,
+                               segments=[(track["Faster"].to_numpy() == 0, col_a, a),
+                                         (track["Faster"].to_numpy() == 1, col_b, b)])
             b_wins = int((gains > 0).sum())  # gains = a time - b time, so > 0 means b was quicker
             st.caption(f"The lap is split into {len(gains)} equal mini-sectors, each coloured by the driver who was "
                        f"quicker through it. {a} wins {len(gains) - b_wins}, {b} wins {b_wins}.")
@@ -151,7 +126,8 @@ def page() -> None:
         for r, (label, _) in enumerate(channels, start=1):
             fig.update_yaxes(title_text=label, row=r, col=1)
         fig.update_xaxes(title_text="Distance (m)", row=len(channels), col=1)
-        fig.update_layout(hovermode="x unified", legend=dict(orientation="h", y=1.03))
+        fig.update_layout(hovermode="x unified", legend=dict(orientation="h", y=1.05))
+        add_corner_markers(fig, corners)
         chart(fig, 900)
         st.caption(f"Gap above zero means {b} is behind {a} at that point of the lap.")
 

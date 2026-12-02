@@ -8,7 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from pitwall import data
-from pitwall.ui import compare_page, fantasy_page, race_page, season_page, store, theme
+from pitwall.ui import compare_page, fantasy_page, race_page, season_page, store, theme, track_page
 
 st.set_page_config(page_title="Pit Wall", page_icon=":material/sports_motorsports:", layout="wide")
 theme.apply()
@@ -37,6 +37,7 @@ nav = st.navigation({
     ],
     "Analysis": [
         st.Page(compare_page.page, title="Head to head", icon=":material/compare_arrows:", url_path="compare"),
+        st.Page(track_page.page, title="Track lab", icon=":material/route:", url_path="track"),
     ],
     "Fantasy": [
         st.Page(fantasy_page.page, title="Team optimiser", icon=":material/groups:", url_path="fantasy"),
@@ -47,14 +48,15 @@ nav = st.navigation({
 def signin_status() -> None:
     """Show whether FastF1 can download new sessions (needs a signed-in F1 account)."""
     exp = data.f1_signin_expiry()
-    if data.auto_signin_configured():
-        st.caption(":material/check_circle: F1 sign-in renews automatically")
-    elif exp is not None and exp > pd.Timestamp.now():
-        st.caption(f":material/check_circle: F1 sign-in valid until {exp:%a %d %b %H:%M}")
+    auto = data.auto_signin_configured()
+    if exp is not None and exp > pd.Timestamp.now():
+        st.caption(f":material/check_circle: F1 sign-in valid until {exp:%a %d %b %H:%M}"
+                   + (", renews automatically" if auto else ""))
+    elif auto:
+        st.caption(":material/check_circle: F1 login saved in .env: signs in automatically on the next download")
     else:
-        st.caption(":material/lock: F1 sign-in needed to download new races and telemetry. "
-                   "Run `python -m pitwall.login` in a terminal. Downloaded races and the Season page still work.")
-
+        st.caption(":material/lock: F1 sign-in needed to download new races and telemetry. Add your login to "
+                   "`.env`, or run `python -m pitwall.login`. Downloaded races and the Season page still work.")
 
 with st.sidebar:
     signin_status()

@@ -10,7 +10,8 @@ It's built with [Streamlit](https://streamlit.io), [FastF1](https://github.com/t
 |---|---|
 | **Season** | The championship top 3 as cards, a countdown to the next race and the leader's margin. Tabs cover driver and constructor standings, a points race chart, a form guide heatmap of every finish, teammate qualifying battles, and wins, podiums and poles. |
 | **Race hub** | Pick any Grand Prix to see the podium, pole, fastest lap, biggest climber and retirements, plus the full results with places gained. Charts show position changes lap by lap, tyre strategy, gaps to the leader, race pace and movers. |
-| **Head to head** | Pick a session and two drivers. You get their fastest laps, sector times and top speed, a track map coloured by who was quicker in each mini-sector, the full telemetry (speed, throttle, brake, gear and the time gap around the lap), lap times, and their season record side by side. |
+| **Head to head** | Pick a session and two drivers. You get their fastest laps, sector times and top speed, a track map coloured by who was quicker in each mini-sector, the full telemetry with corner markers (speed, throttle, brake, gear and the time gap around the lap), lap times, and their season record side by side. |
+| **Track lab** | Pick a circuit, then up to four laps from any driver, session and season (for example Verstappen at Monza in 2024 against Leclerc in 2026). **Corner focus** zooms the telemetry into one corner and shows apex speed, entry and exit speed, gear, braking point and time lost. **Corner by corner** is a heatmap of time lost in every corner. **Track map** colours each part of the lap by the quickest lap there, and **Full lap** shows the whole lap with gaps. |
 | **Team optimiser** | Finds the F1 Fantasy team with the most expected points under your budget, including which driver to boost. It shows the team as cards, along with a value map and a points-per-$M chart. Points can come from your own predictions or from real season form. |
 
 Every page has a season picker in the sidebar (2018 onwards).
@@ -37,22 +38,28 @@ Then install the packages:
 pip install -r requirements.txt
 ```
 
-## Sign in to F1 (once every few days)
+## Sign in to F1
 
-F1's timing server only sends lap and telemetry data to a signed-in **free F1 account** ([create one at formula1.com](https://account.formula1.com/)). FastF1 handles the sign-in:
+F1's timing server only sends lap and telemetry data to a signed-in **free F1 account** ([create one at formula1.com](https://account.formula1.com/)). A sign-in lasts about 4 days. The sidebar shows when it expires.
+
+**Recommended: put your login in `.env`** so the app signs in again by itself whenever it needs to. Copy the template and fill in the two lines:
+
+```bash
+cp .env.example .env        # Windows PowerShell: Copy-Item .env.example .env
+```
+
+```ini
+F1_USERNAME=you@example.com
+F1_PASSWORD=your-password
+```
+
+`.env` is listed in `.gitignore`, so git never commits it. It is plain text, though, so keep it on your own computer only. Values already set as real environment variables take priority.
+
+**Or sign in by hand** each time it expires:
 
 ```bash
 python -m pitwall.login
 ```
-
-Enter your email and password when asked. The sign-in is saved on your computer and **lasts about 4 days**. The sidebar shows when it expires. When it does, run the command again.
-
-**Optional: renew the sign-in automatically.** Set two environment variables, and FastF1 signs in again by itself whenever it needs to:
-
-- Windows: `setx F1_USERNAME "you@example.com"` and `setx F1_PASSWORD "your-password"`, then open a new terminal
-- macOS / Linux: add `export F1_USERNAME=...` and `export F1_PASSWORD=...` to `~/.zshrc` or `~/.bashrc`
-
-This stores your password in plain text in your user environment, so only do it on your own computer.
 
 Without a sign-in, the **Season** page and the **Team optimiser** still work, because they use the open Jolpica API. Any race you have already downloaded also keeps working.
 
@@ -68,17 +75,18 @@ The first time you open a race it downloads the data, which takes up to a minute
 
 ## Fantasy prices
 
-`data/fantasy.csv` uses **made-up numbers**. Open *Prices and points predictions* on the Team optimiser page to edit them in the table, or upload your own CSV:
+Open *Prices and points predictions* on the Team optimiser page and choose where prices come from:
 
-```csv
-name,type,price,expected_points
-Max Verstappen,driver,29.4,58
-Red Bull,constructor,33.9,81
-```
+| Source | What it is |
+|---|---|
+| **My saved prices** | Your own table, saved with the *Save as my prices* button to `data/my_fantasy.csv`. It loads automatically next time and is git-ignored, so your picks stay private. |
+| **F1 Fantasy game** | Prices from the game's public JSON feed. It is unofficial and sometimes stops updating mid-season, so the app shows the feed's date and warns when it's old. Check the prices against the game, edit any that changed, then save. |
+| **Upload a CSV** | Any file with the columns `name,type,price,expected_points`. `type` is `driver` or `constructor`. |
+| **Example** | `data/fantasy.csv`, which has made-up numbers. |
 
-`type` is `driver` or `constructor`. Write driver names as first name and surname so the app can match their photo. Budget, team size and the boost multiplier are settings on the page, so you can follow rule changes.
+You can edit any cell in the table. For expected points, either type your own predictions or choose **Real season form**. That fills in each driver's and team's average real championship points over the last few races. It's a rough guide, since fantasy scoring is different.
 
-Choose **Real season form** to fill in the expected points with each driver's and team's average real championship points over the last few races. It's a rough guide, since fantasy scoring is different.
+Write driver names as first name and surname so the app can match their photo. Budget, team size and the boost multiplier are settings on the page, so you can follow rule changes.
 
 There's also a command-line version:
 
@@ -90,7 +98,9 @@ python -m pitwall.fantasy.optimiser data/fantasy.csv --budget 100 --must-have "L
 
 | Problem | Fix |
 |---|---|
-| "F1's timing server needs you to be signed in" | Run `python -m pitwall.login`, then reload the page. |
+| "F1's timing server needs you to be signed in" | Add your login to `.env` (see *Sign in to F1*), or run `python -m pitwall.login`, then reload the page. |
+| Season page is empty for a moment | The Jolpica API limits requests (about 4 a second, 500 an hour). The app retries automatically; reload after a minute if it persists. |
+| Track lab says the laps differ in length | The circuit layout changed between those seasons. Corners follow the first lap, so compare with care. |
 | `streamlit` is not recognised | Activate the virtual environment, or run `python -m streamlit run app.py`. |
 | Port 8501 is in use | `streamlit run app.py --server.port 8502` |
 | A race shows old or partial data | Data can take a few hours to settle after a race. Delete that race's folder in `cache/` and reload. |
@@ -110,17 +120,21 @@ The tests use synthetic data, so they run offline.
 ```
 app.py                       entry point: sidebar, season picker, page navigation
 pitwall/
-  data.py                    FastF1 + Jolpica loading, cache, sign-in status
+  data.py                    FastF1 + Jolpica loading, cache, .env, sign-in status
   login.py                   `python -m pitwall.login`
+  corners.py                 corner zones, apex/brake/time per corner, mini-sector leaders
   season.py                  standings, points progression, head-to-heads, form
   race.py                    stints, gaps, race pace, places gained
   compare.py                 telemetry, time delta, mini-sector dominance
   fantasy/optimiser.py       the team optimiser (integer linear programme)
+  fantasy/sources.py         saved prices, F1 Fantasy feed, example CSV
   ui/
     theme.py                 CSS, chart template, cards, tables, tiles
     store.py                 cached data access, driver and team lookups
-    season_page.py  race_page.py  compare_page.py  fantasy_page.py
+    charts.py                track maps with corner numbers, telemetry stacks
+    season_page.py  race_page.py  compare_page.py  track_page.py  fantasy_page.py
 .streamlit/config.toml       dark theme and font
+.env.example                 template for your F1 login (copy to .env)
 data/fantasy.csv             example fantasy prices
 ```
 
