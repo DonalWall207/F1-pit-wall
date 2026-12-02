@@ -80,11 +80,16 @@ Open *Prices and points predictions* on the Team optimiser page and choose where
 | Source | What it is |
 |---|---|
 | **My saved prices** | Your own table, saved with the *Save as my prices* button to `data/my_fantasy.csv`. It loads automatically next time and is git-ignored, so your picks stay private. |
-| **F1 Fantasy game** | Prices from the game's public JSON feed. It is unofficial and sometimes stops updating mid-season, so the app shows the feed's date and warns when it's old. Check the prices against the game, edit any that changed, then save. |
+| **F1 Fantasy game** | Current prices from the game's public gameweek feed. The app finds the newest gameweek by itself. No login needed. |
 | **Upload a CSV** | Any file with the columns `name,type,price,expected_points`. `type` is `driver` or `constructor`. |
 | **Example** | `data/fantasy.csv`, which has made-up numbers. |
 
-You can edit any cell in the table. For expected points, either type your own predictions or choose **Real season form**. That fills in each driver's and team's average real championship points over the last few races. It's a rough guide, since fantasy scoring is different.
+You can edit any cell in the table. Expected points can come from:
+
+- **Fantasy points: recent form** (the default for game prices): each driver's and team's average F1 Fantasy score over the last few rounds, from the game's own scoring.
+- **Fantasy points: season average**: season fantasy points divided by rounds played.
+- **Real championship points**: average race and sprint points over the last few races. It's a rougher guide.
+- **Table values**: your own predictions, typed in or uploaded.
 
 Write driver names as first name and surname so the app can match their photo. Budget, team size and the boost multiplier are settings on the page, so you can follow rule changes.
 

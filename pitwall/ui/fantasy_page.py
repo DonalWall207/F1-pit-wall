@@ -36,8 +36,64 @@ def form_points(pool: pd.DataFrame, year: int, last: int) -> pd.Series:
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner="Fetching prices from the F1 Fantasy game...")
-def feed_prices() -> tuple[pd.DataFrame, pd.Timestamp | None]:
-    return sources.fetch_feed()
+def feed_prices(hint: int) -> tuple[pd.DataFrame, pd.Timestamp | None, int]:
+    return sources.fetch_feed(hint)
+
+
+@st.cache_data(ttl=3600, show_spinner="Fetching fantasy points...")
+def feed_payload(gameday: int) -> dict | None:
+    return sources.get_feed(gameday)
+
+
+def gameday_hint() -> int:
+    """Completed rounds this year + 1: where the newest fantasy gameweek usually is."""
+    try:
+        return len(store.completed_events(pd.Timestamp.now().year)) + 1
+    except Exception:
+        return 1
+
+
+def match_by_name(pool: pd.DataFrame, values: pd.Series, year: int) -> pd.Series:
+    """Line up per-name values (from the fantasy feed) with the pool's rows, tolerating name differences."""
+    exact = {str(k).lower(): v for k, v in values.items()}
+    teams = {store.team_key(k): v for k, v in values.items()}
+    surnames: dict[str, list] = {}
+    for k, v in values.items():
+        surnames.setdefault(str(k).split()[-1].lower(), []).append(v)
+    out = {}
+    for i, r in pool.iterrows():
+        name = str(r["name"])
+        if name.lower() in exact:
+            out[i] = exact[name.lower()]
+        elif r["type"] == "constructor" and store.team_key(name) in teams:
+            out[i] = teams[store.team_key(name)]
+        elif r["type"] == "driver" and len(surnames.get(name.split()[-1].lower(), [])) == 1:
+            out[i] = surnames[name.split()[-1].lower()][0]
+    return pd.Series(out, dtype=float).reindex(pool.index)
+
+
+POINTS = {
+    "fantasy_form": "Fantasy points: recent form",
+    "fantasy_season": "Fantasy points: season average",
+    "real_form": "Real championship points",
+    "table": "Table values",
+}
+
+
+def fantasy_points(pool: pd.DataFrame, year: int, mode: str) -> tuple[pd.Series, str]:
+    """Expected points per row from the F1 Fantasy feeds, and a note on what was used."""
+    latest = feed_prices(gameday_hint())[2]
+    latest_payload = feed_payload(latest)
+    played = latest if sources.is_played(latest_payload) else latest - 1
+    if played < 1:
+        return pd.Series(index=pool.index, dtype=float), "No fantasy rounds scored yet."
+    if mode == "fantasy_season":
+        vals = sources.season_average(latest_payload, played)
+        return match_by_name(pool, vals, year), f"Average fantasy points per round over {played} rounds."
+    last = st.slider("Average over the last N rounds", 1, min(10, played), min(5, played), key="fantasy_n")
+    feeds = [feed_payload(g) for g in range(played - last + 1, played + 1)]
+    vals = sources.fantasy_form(feeds)
+    return match_by_name(pool, vals, year), f"Average fantasy points over rounds {played - last + 1}–{played}."
 
 
 SOURCES = {
@@ -61,13 +117,13 @@ def prices_panel(year: int) -> pd.DataFrame | None:
             note = f"Your table from {sources.SAVED.relative_to(sources.ROOT).as_posix()}."
         elif src == "feed":
             try:
-                pool, stamp = feed_prices()
+                pool, stamp, gameweek = feed_prices(gameday_hint())
             except Exception as exc:
                 st.error(f"Couldn't reach the F1 Fantasy feed ({exc}). Try another source.")
                 return None
             age = (pd.Timestamp.utcnow().tz_localize(None) - stamp).days if stamp is not None else None
-            note = (f"Prices from the F1 Fantasy game's public feed, last updated {stamp:%d %b %Y}."
-                    if stamp is not None else "Prices from the F1 Fantasy game's public feed.")
+            note = (f"Prices from the F1 Fantasy game, gameweek {gameweek}"
+                    + (f", updated {stamp:%d %b %Y %H:%M} UTC." if stamp is not None else "."))
             if age is not None and age > 14:
                 st.warning(f"The game's feed hasn't updated for {age} days, so prices may be out of date. "
                            "Check them against the game, edit any that changed, then save.",
@@ -83,20 +139,27 @@ def prices_panel(year: int) -> pd.DataFrame | None:
             note = "Made-up example numbers."
 
         blank = pool["expected_points"].isna().all()
-        pts = st.radio("Expected points from", ["Table values", "Real season form"],
-                       index=1 if blank else 0, horizontal=True, key=f"pts_{src}",
-                       help="Real season form uses each driver's and team's average real championship points "
-                            "per weekend (sprints included). It's a rough guide, since fantasy scoring is different.")
-        if pts == "Real season form":
-            last = st.slider("Average over the last N races", 1, 10, 5)
-            form = form_points(pool, year, last)
+        modes = [m for m in POINTS if not (blank and m == "table")]  # nothing to use if the table has no points
+        mode = st.radio("Expected points from", modes, format_func=POINTS.get, horizontal=True,
+                        index=modes.index("table") if "table" in modes else 0, key=f"pts_{src}",
+                        help="Fantasy points come from the game's own scoring. Real championship points use the "
+                             "drivers' and teams' race and sprint points, which is a rougher guide.")
+        if mode != "table":
+            try:
+                if mode == "real_form":
+                    last = st.slider("Average over the last N races", 1, 10, 5)
+                    form, how = form_points(pool, year, last), f"Average championship points over the last {last} races."
+                else:
+                    form, how = fantasy_points(pool, year, mode)
+            except Exception as exc:
+                st.error(f"Couldn't get points ({exc}). Using the table values.")
+                form, how = pd.Series(index=pool.index, dtype=float), ""
             missing = pool.loc[form.isna(), "name"].tolist()
             pool["expected_points"] = form.fillna(pool["expected_points"]).round(1)
-            if missing:
-                note += f" No season data for {', '.join(missing)}."
+            note += " " + how + (f" No data for {', '.join(missing)}, so kept the table value." if missing else "")
         pool["expected_points"] = pool["expected_points"].fillna(0.0)
 
-        pool = st.data_editor(pool, num_rows="dynamic", width="stretch", hide_index=True, key=f"pool_{src}_{pts}",
+        pool = st.data_editor(pool, num_rows="dynamic", width="stretch", hide_index=True, key=f"pool_{src}_{mode}",
                               column_config={
                                   "type": st.column_config.SelectboxColumn(options=["driver", "constructor"], required=True),
                                   "price": st.column_config.NumberColumn("price ($M)", format="%.1f"),
@@ -148,7 +211,7 @@ def page() -> None:
     tiles([
         ("Expected points", f"{team.expected_points:.1f}", "boost included"),
         ("Team cost", f"${team.cost:.1f}M", f"of ${budget:g}M"),
-        ("Left in the bank", f"${budget - team.cost:.1f}M", ""),
+        ("Left in the bank", f"${max(budget - team.cost, 0.0):.1f}M", ""),
         ("Boost", f"{boost:g}x {person_for(year, team.boosted)['last']}",
          f"+{(boost - 1) * boosted_row['expected_points']:.1f} pts", person_for(year, team.boosted)["colour"]),
     ])

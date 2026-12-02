@@ -14,9 +14,10 @@ EXAMPLE = ROOT / "data" / "fantasy.csv"
 SAVED = ROOT / "data" / "my_fantasy.csv"
 COLUMNS = ["name", "type", "price", "expected_points"]
 
-# The F1 Fantasy game publishes player prices as JSON. It is unofficial and undocumented,
-# so it may lag behind the game or change format; the feed's own timestamp is shown in the app.
-FEED_URL = "https://fantasy.formula1.com/feeds/drivers/1_en.json"
+# The F1 Fantasy game publishes one JSON feed per gameweek (= round) with every player's
+# price, season fantasy points and that round's fantasy points. It's public (no login) but
+# undocumented, so it may change; the feed's own timestamp is shown in the app.
+FEED_URL = "https://fantasy.formula1.com/feeds/drivers/{gameday}_en.json"
 
 
 def clean(df: pd.DataFrame) -> pd.DataFrame:
@@ -64,8 +65,66 @@ def parse_feed(payload: dict) -> tuple[pd.DataFrame, pd.Timestamp | None]:
     return clean(pd.DataFrame(rows, columns=COLUMNS)), (None if stamp is None or pd.isna(stamp) else stamp)
 
 
-def fetch_feed(timeout: float = 15) -> tuple[pd.DataFrame, pd.Timestamp | None]:
+def get_feed(gameday: int, timeout: float = 15) -> dict | None:
+    """One gameweek's feed, or None if that gameweek isn't published (yet)."""
     import requests
-    r = requests.get(FEED_URL, timeout=timeout)
+    r = requests.get(FEED_URL.format(gameday=int(gameday)), timeout=timeout)
+    if r.status_code in (403, 404):
+        return None
     r.raise_for_status()
-    return parse_feed(r.json())
+    return r.json()
+
+
+def latest_gameday(hint: int = 1, limit: int = 40, get=get_feed) -> int | None:
+    """The newest published gameweek. `hint` (e.g. completed rounds + 1) keeps it to a few requests."""
+    g = max(1, int(hint))
+    if get(g) is None:
+        while g > 1:
+            g -= 1
+            if get(g) is not None:
+                return g
+        return None
+    while g < limit and get(g + 1) is not None:
+        g += 1
+    return g
+
+
+def fetch_feed(hint: int = 1) -> tuple[pd.DataFrame, pd.Timestamp | None, int]:
+    """Prices from the newest gameweek: (table, feed time, gameweek)."""
+    g = latest_gameday(hint)
+    if g is None:
+        raise RuntimeError("No F1 Fantasy feed is published right now.")
+    df, stamp = parse_feed(get_feed(g))
+    return df, stamp, g
+
+
+def round_points(payload: dict) -> pd.DataFrame:
+    """name, type, season points and this round's points from one gameweek feed."""
+    rows = []
+    for p in payload.get("Data", {}).get("Value", []):
+        kind = str(p.get("PositionName", "")).lower()
+        if kind in ("driver", "constructor"):
+            rows.append({"name": p.get("FUllName") or p.get("DisplayName"), "type": kind,
+                         "season": pd.to_numeric(p.get("OverallPpints"), errors="coerce"),
+                         "round": pd.to_numeric(p.get("GamedayPoints"), errors="coerce")})
+    return pd.DataFrame(rows, columns=["name", "type", "season", "round"])
+
+
+def is_played(payload: dict) -> bool:
+    """True once the gameweek's round has been scored (someone has non-zero round points)."""
+    pts = round_points(payload)["round"]
+    return bool(len(pts) and pts.fillna(0).abs().sum() > 0)
+
+
+def fantasy_form(payloads: list[dict]) -> pd.Series:
+    """Average fantasy points per round across the given (played) gameweek feeds, by name."""
+    frames = [round_points(p) for p in payloads if p]
+    if not frames:
+        return pd.Series(dtype=float)
+    return pd.concat(frames).groupby("name")["round"].mean()
+
+
+def season_average(payload: dict, rounds_played: int) -> pd.Series:
+    """Season fantasy points divided by rounds played, by name."""
+    pts = round_points(payload).set_index("name")["season"]
+    return pts / max(int(rounds_played), 1)
