@@ -1,4 +1,4 @@
-"""Shared data layer: every part of pit-wall loads F1 data through here.
+"""FastF1 loading with an on-disk cache.
 
 Uses FastF1 (timing, tyres, telemetry) with an on-disk cache so repeat runs
 are fast and we stay polite to the free data services.
@@ -12,10 +12,26 @@ from pathlib import Path
 import fastf1
 import pandas as pd
 
-CACHE_DIR = Path(os.environ.get("PITWALL_CACHE", Path(__file__).resolve().parent.parent / "cache"))
+ROOT = Path(__file__).resolve().parent.parent
 
-# Hours to wait after a race before treating it as "done" (data needs time to settle).
-SETTLE_HOURS = 3
+
+def _load_dotenv() -> None:
+    """Read F1_USERNAME / F1_PASSWORD (and any other settings) from the repo's .env file.
+
+    Values already set in the real environment win. Empty values are ignored so a
+    blank template doesn't count as configured.
+    """
+    try:
+        from dotenv import dotenv_values
+    except ImportError:
+        return
+    for key, value in dotenv_values(ROOT / ".env").items():
+        if value and not os.environ.get(key):
+            os.environ[key] = value
+
+
+_load_dotenv()
+CACHE_DIR = Path(os.environ.get("PITWALL_CACHE", ROOT / "cache"))
 
 
 def enable_cache() -> None:
@@ -41,9 +57,41 @@ def load_session(year: int, event: int | str, kind: str = "R", telemetry: bool =
         session.laps
     except Exception as exc:
         detail = " | ".join(problems.messages[-3:]) or "no log output"
-        raise RuntimeError(f"{year} {event} {kind}: FastF1 could not load laps. "
-                           f"{_probe_livetiming(session)} | {detail}") from exc
+        probe = _probe_livetiming(session)
+        if "HTTP 401" in probe or "HTTP 403" in probe:
+            raise SignInRequired(
+                f"{year} {event} {kind} isn't downloaded yet, and F1's timing server needs you to be signed in "
+                "to a free F1 account. Run `python -m pitwall.login` in a terminal, then reload.") from exc
+        raise RuntimeError(f"{year} {event} {kind}: FastF1 could not load laps. {probe} | {detail}") from exc
     return session
+
+
+class SignInRequired(RuntimeError):
+    """F1's timing server refused the download because there is no valid F1 account sign-in."""
+
+
+def _token_file() -> Path:
+    import platformdirs
+    return Path(platformdirs.user_data_dir("fastf1")) / "f1auth_token.json"
+
+
+def f1_signin_expiry() -> pd.Timestamp | None:
+    """When the stored F1 account sign-in expires (local time), or None if there is none.
+
+    FastF1 stores the sign-in after a successful login and reuses it until it expires
+    (a few days). Only the expiry time is read here, never the token itself.
+    """
+    import json
+    try:
+        data = json.loads(_token_file().read_text())
+        return pd.Timestamp(float(data["expires_at"]), unit="s", tz="UTC").tz_convert(None)             + (pd.Timestamp.now() - pd.Timestamp.utcnow().tz_localize(None))
+    except Exception:
+        return None
+
+
+def auto_signin_configured() -> bool:
+    """True if F1_USERNAME and F1_PASSWORD are set, so FastF1 can renew the sign-in by itself."""
+    return bool(os.environ.get("F1_USERNAME") and os.environ.get("F1_PASSWORD"))
 
 
 def _probe_livetiming(session) -> str:
@@ -79,32 +127,140 @@ class _LogCapture(logging.Handler):
 
 
 def schedule(year: int) -> pd.DataFrame:
+    """Grand Prix weekends for `year` (testing excluded)."""
     enable_cache()
     return fastf1.get_event_schedule(year, include_testing=False)
 
 
-def latest_completed_round(year: int, now: pd.Timestamp | None = None) -> int | None:
-    """Round number of the most recent finished Grand Prix in `year`, or None."""
+# Location names that refer to the same circuit in different seasons.
+_CIRCUIT_ALIASES = {
+    "monte carlo": "monaco", "yas island": "yas marina", "miami gardens": "miami",
+    "singapore": "marina bay", "spa": "spa-francorchamps", "bahrain": "sakhir",
+    "interlagos": "sao paulo", "losail": "lusail", "montmelo": "barcelona", "catalunya": "barcelona",
+    "le castellet": "paul ricard", "portimao": "algarve", "sochi": "sochi", "mugello": "mugello",
+}
+
+
+def circuit_key(location: str) -> str:
+    """Normalised circuit name: lower case, no accents, known aliases merged."""
+    import unicodedata
+    k = unicodedata.normalize("NFKD", str(location)).encode("ascii", "ignore").decode().lower().strip()
+    return _CIRCUIT_ALIASES.get(k, k)
+
+
+def match_event(sched: pd.DataFrame, location: str, country: str | None = None) -> pd.Series | None:
+    """The event in `sched` held at the same circuit as `location`, or None.
+
+    Location names drift between seasons ('Miami' / 'Miami Gardens', 'Yas Island' /
+    'Yas Marina', accents), so names are normalised and aliased, then fuzzy-matched.
+    """
+    import difflib
+    key = circuit_key(location)
+    keys = sched["Location"].map(circuit_key)
+    exact = sched[keys == key]
+    if len(exact):
+        return exact.iloc[0]
+    scores = keys.map(lambda k: difflib.SequenceMatcher(None, k, key).ratio())
+    if len(scores) and scores.max() >= 0.8:
+        return sched.loc[scores.idxmax()]
+    return None
+
+
+def completed_events(year: int, now: pd.Timestamp | None = None) -> pd.DataFrame:
+    """Schedule rows for weekends whose race has already started."""
     sched = schedule(year)
-    return _latest_from_schedule(sched, now)
-
-
-def completed_rounds(year: int, now: pd.Timestamp | None = None) -> list[int]:
-    """Round numbers of every finished Grand Prix in `year`, oldest first."""
-    return _completed_from_schedule(schedule(year), now)
-
-
-def _completed_from_schedule(sched: pd.DataFrame, now: pd.Timestamp | None = None) -> list[int]:
     now = pd.Timestamp(now) if now is not None else pd.Timestamp.now(tz="UTC").tz_localize(None)
-    cutoff = now - pd.Timedelta(hours=SETTLE_HOURS)
-    race_times = pd.to_datetime(sched["Session5DateUtc"])  # Session5 = the race
-    done = sched[race_times < cutoff]
-    return sorted(int(r) for r in done["RoundNumber"])
+    return sched[pd.to_datetime(sched["Session5DateUtc"]) < now]
 
 
-def _latest_from_schedule(sched: pd.DataFrame, now: pd.Timestamp | None = None) -> int | None:
-    rounds = _completed_from_schedule(sched, now)
-    return rounds[-1] if rounds else None
+def next_event(year: int, now: pd.Timestamp | None = None) -> pd.Series | None:
+    """The next weekend whose race hasn't started, or None after the season."""
+    sched = schedule(year)
+    now = pd.Timestamp(now) if now is not None else pd.Timestamp.now(tz="UTC").tz_localize(None)
+    upcoming = sched[pd.to_datetime(sched["Session5DateUtc"]) >= now]
+    return upcoming.iloc[0] if len(upcoming) else None
+
+
+# ------------------------------------------------------------- Jolpica (Ergast)
+# Season results and standings come from the open Jolpica API (the Ergast
+# successor) through FastF1's client. No F1 login needed.
+
+def _ergast():
+    from fastf1.ergast import Ergast
+    enable_cache()
+    return Ergast(result_type="pandas", auto_cast=True)
+
+
+def _with_retry(fetch, *args, tries: int = 3, **kwargs):
+    """Call a Jolpica request, waiting and retrying if the API says we're going too fast (HTTP 429)."""
+    import time
+    for attempt in range(tries):
+        try:
+            return fetch(*args, **kwargs)
+        except Exception as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if status != 429 or attempt == tries - 1:
+                raise
+            time.sleep(2 * (attempt + 1))
+
+
+def _all_pages(resp) -> pd.DataFrame:
+    """Flatten a multi-race Ergast response (it pages at 100 rows) into one frame."""
+    frames = []
+    while True:
+        for (_, race), content in zip(resp.description.iterrows(), resp.content):
+            frames.append(content.assign(round=int(race["round"]), raceName=race["raceName"]))
+        try:
+            resp = _with_retry(resp.get_next_result_page)
+        except ValueError:  # no more pages
+            break
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+
+def season_results(year: int, kind: str = "race") -> pd.DataFrame:
+    """Every classified result of the season. `kind`: race, sprint or qualifying."""
+    e = _ergast()
+    fetch = {"race": e.get_race_results, "sprint": e.get_sprint_results,
+             "qualifying": e.get_qualifying_results}[kind]
+    return _all_pages(_with_retry(fetch, year, limit=100))
+
+
+def driver_standings(year: int) -> pd.DataFrame:
+    resp = _with_retry(_ergast().get_driver_standings, year)
+    return resp.content[0] if resp.content else pd.DataFrame()
+
+
+def constructor_standings(year: int) -> pd.DataFrame:
+    resp = _with_retry(_ergast().get_constructor_standings, year)
+    return resp.content[0] if resp.content else pd.DataFrame()
+
+
+# ------------------------------------------------------------- driver info
+
+def driver_info(year: int, lookback: int = 3) -> pd.DataFrame:
+    """Name, team, team colour and headshot URL per driver code, from the last few races.
+
+    Only results are loaded (no laps), so this is quick once cached.
+    """
+    enable_cache()
+    rounds = list(completed_events(year)["RoundNumber"])[-lookback:]
+    frames = []
+    for rnd in rounds:
+        try:
+            s = fastf1.get_session(year, int(rnd), "R")
+            s.load(laps=False, telemetry=False, weather=False, messages=False)
+            frames.append(s.results.assign(Round=int(rnd)))
+        except Exception:
+            continue
+    if not frames:
+        return pd.DataFrame(columns=["FullName", "TeamName", "TeamColor", "HeadshotUrl"])
+    res = pd.concat(frames).sort_values("Round").groupby("Abbreviation").tail(1)
+    out = res.set_index("Abbreviation")[["FullName", "FirstName", "LastName", "DriverNumber",
+                                         "TeamName", "TeamColor", "HeadshotUrl", "CountryCode"]].copy()
+    colour = out["TeamColor"].fillna("").astype(str).str.lstrip("#")
+    out["TeamColor"] = ("#" + colour).where(colour.str.fullmatch(r"[0-9A-Fa-f]{6}"), None)
+    out["HeadshotUrl"] = out["HeadshotUrl"].fillna("").str.replace("/1col/", "/3col/", regex=False)
+    return out
 
 
 def lap_seconds(laps: pd.DataFrame) -> pd.Series:

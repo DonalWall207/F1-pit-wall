@@ -1,0 +1,14 @@
+[theme]
+base = "dark"
+primaryColor = "#E10600"
+backgroundColor = "#0F0F14"
+secondaryBackgroundColor = "#1A1A22"
+textColor = "#F2F2F5"
+borderColor = "#2A2A35"
+font = "Titillium Web:https://fonts.googleapis.com/css2?family=Titillium+Web:ital,wght@0,300;0,400;0,600;0,700;0,900;1,700;1,900&display=swap"
+
+[client]
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false

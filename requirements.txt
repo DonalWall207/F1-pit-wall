@@ -1,5 +1,8 @@
-fastf1>=3.4
+fastf1>=3.9
 pandas
 numpy
-matplotlib
 scipy>=1.9
+streamlit>=1.50
+plotly>=5.20
+platformdirs
+python-dotenv

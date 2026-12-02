@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="48" viewBox="0 0 240 48">
+  <g transform="skewX(-20)">
+    <rect x="20" y="12" width="7" height="24" fill="#E10600"/>
+    <rect x="31" y="12" width="7" height="24" fill="#E10600"/>
+    <rect x="42" y="12" width="7" height="24" fill="#E10600"/>
+  </g>
+  <text x="54" y="36" font-family="Titillium Web, Segoe UI, Arial, sans-serif" font-size="32" font-weight="900" font-style="italic" fill="#FFFFFF" letter-spacing="-0.5">PIT<tspan fill="#E10600">WALL</tspan></text>
+</svg>

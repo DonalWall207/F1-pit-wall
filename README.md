@@ -1,96 +1,141 @@
-# F1-pit-wall
+# Pit Wall
 
-Automated Formula 1 race analysis: post-race debriefs, a tyre strategy model and an F1 Fantasy team optimiser. Built with Python, FastF1 and GitHub Actions.
+A Formula 1 stats app that runs on your own computer. You get championship standings, race breakdowns, driver-vs-driver telemetry and an F1 Fantasy team optimiser, all in a dark, F1-style interface with driver photos and team colours.
 
-**Live site:** `https://donalwall207.github.io/F1-pit-wall/` *(once Pages is enabled)*
+It's built with [Streamlit](https://streamlit.io), [FastF1](https://github.com/theOehrly/Fast-F1), the [Jolpica API](https://github.com/jolpica/jolpica-f1) and [Plotly](https://plotly.com/python/), which are all free and open source. It doesn't need a server, a database or GitHub Actions.
 
-<!-- Add screenshots here once the first real race is built, e.g. ![Tyre strategy](site/races/2026-24/tyres.png) -->
+## What's in it
 
-## What it does
-
-| Module | What you get |
+| Page | What you get |
 |---|---|
-| **Debrief** (`pitwall/debrief`) | After every Grand Prix, a GitHub Action pulls the timing data and publishes charts to GitHub Pages: position changes, tyre strategy, race pace, gap to leader, and a pole-vs-P2 qualifying speed trace. |
-| **Strategy** (`pitwall/strategy`) | Fits a tyre degradation model per compound (fuel- and car-corrected), searches every 1- and 2-stop plan for the fastest, and estimates whether an undercut works. |
-| **Fantasy** (`pitwall/fantasy`) | Picks the highest-scoring F1 Fantasy team under the budget cap, including which driver gets the boost. Solved exactly as an integer linear programme. |
+| **Season** | The championship top 3 as cards, a countdown to the next race and the leader's margin. Tabs cover driver and constructor standings, a points race chart, a form guide heatmap of every finish, teammate qualifying battles, and wins, podiums and poles. |
+| **Race hub** | Pick any Grand Prix to see the podium, pole, fastest lap, biggest climber and retirements, plus the full results with places gained. Charts show position changes lap by lap, tyre strategy, gaps to the leader, race pace and movers. |
+| **Head to head** | Pick a session and two drivers. You get their fastest laps, sector times and top speed, a track map coloured by who was quicker in each mini-sector, the full telemetry with corner markers (speed, throttle, brake, gear and the time gap around the lap), lap times, and their season record side by side. |
+| **Track lab** | Pick a circuit, then up to four laps from any driver, session and season (for example Verstappen at Monza in 2024 against Leclerc in 2026). **Corner focus** zooms the telemetry into one corner and shows apex speed, entry and exit speed, gear, braking point and time lost. **Corner by corner** is a heatmap of time lost in every corner. **Track map** colours each part of the lap by the quickest lap there, and **Full lap** shows the whole lap with gaps. |
+| **Team optimiser** | Finds the F1 Fantasy team with the most expected points under your budget, including which driver to boost. It shows the team as cards, along with a value map and a points-per-$M chart. Points can come from your own predictions or from real season form. |
 
-## Quick start
+Every page has a season picker in the sidebar (2018 onwards).
+
+## Install
+
+You need **Python 3.10 or newer** ([python.org](https://www.python.org/downloads/); on Windows, tick *Add Python to PATH*) and **Git**.
 
 ```bash
 git clone https://github.com/DonalWall207/F1-pit-wall.git
 cd F1-pit-wall
-python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements.txt -r requirements-dev.txt
-pytest                                               # runs offline on synthetic data
+python -m venv .venv
 ```
 
-### Build a race debrief
+Activate the virtual environment:
+
+- Windows (PowerShell): `.venv\Scripts\Activate.ps1`
+- Windows (cmd): `.venv\Scripts\activate.bat`
+- macOS / Linux: `source .venv/bin/activate`
+
+Then install the packages:
+
 ```bash
-python -m pitwall.debrief.build --year 2026 --round 5   # or --latest
-# open site/index.html
+pip install -r requirements.txt
 ```
 
-### Strategy analysis
+## Sign in to F1
+
+F1's timing server only sends lap and telemetry data to a signed-in **free F1 account** ([create one at formula1.com](https://account.formula1.com/)). A sign-in lasts about 4 days. The sidebar shows when it expires.
+
+**Recommended: put your login in `.env`** so the app signs in again by itself whenever it needs to. Copy the template and fill in the two lines:
+
 ```bash
-python -m pitwall.strategy.analyse --year 2026 --event "Monza" --pit-loss 23
+cp .env.example .env        # Windows PowerShell: Copy-Item .env.example .env
 ```
-Prints the fitted tyre models, the fastest strategies and an undercut example.
 
-### Fantasy optimiser
+```ini
+F1_USERNAME=you@example.com
+F1_PASSWORD=your-password
+```
+
+`.env` is listed in `.gitignore`, so git never commits it. It is plain text, though, so keep it on your own computer only. Values already set as real environment variables take priority.
+
+**Or sign in by hand** each time it expires:
+
 ```bash
-python -m pitwall.fantasy.optimiser data/fantasy.csv --budget 100
-python -m pitwall.fantasy.optimiser my_prices.csv --must-have "Lando Norris" --exclude "Team X"
+python -m pitwall.login
 ```
-`data/fantasy.csv` uses **made-up numbers**. Put real prices from the F1 Fantasy game into your own CSV (`name,type,price,expected_points`). Team size, budget and boost are flags, so you can adjust them if the rules change.
 
-## How the strategy model works
+Without a sign-in, the **Season** page and the **Team optimiser** still work, because they use the open Jolpica API and the game's public feed. Any race you have already downloaded also keeps working.
 
-1. Keep only clean green-flag laps (no pit in/out laps, no SC/VSC, no laps more than 7% off the driver's best).
-2. **Fuel correction:** subtract `0.035 s × laps of fuel remaining` so early heavy laps don't look like tyre wear.
-3. **Car correction:** remove each driver's average pace so we compare tyres, not cars.
-4. Fit `lap_time = base + deg × tyre_age` per compound.
-5. Brute-force every stop lap and compound order (at least two compounds used) and add the pit loss for each stop.
+## Run it
 
-Known limits to improve next: linear wear (no tyre cliff), a single fuel constant, no traffic or safety car probability. Since 2026's new regulations changed the cars, fit on 2026 races rather than older seasons.
+```bash
+streamlit run app.py
+```
 
-## Automation
+Your browser opens at http://localhost:8501. Stop the app with `Ctrl+C` in the terminal.
 
-F1's timing server blocks cloud IPs (GitHub Actions gets HTTP 403), so the work is split:
+The first time you open a race it downloads the data, which takes up to a minute. After that it's cached in `cache/` and loads instantly. A race weekend with telemetry takes roughly 30–50 MB. Delete the folder whenever you like.
 
-- **Your PC** downloads the data and builds the pages: `python scripts/update_site.py` builds up to 6 missing races, commits and pushes. Use `--max 30` to backfill a season. Log: `logs/update_site.log`.
-- **GitHub** (`.github/workflows/debrief.yml`) runs the tests and publishes `site/` to GitHub Pages on every push to `main`.
+## Fantasy prices
 
-**One-time setup:**
-1. Repo **Settings → Pages → Source: GitHub Actions**.
-2. FastF1 (3.9+) needs a Formula 1 account. Run any build once in a terminal and sign in when asked; the login is saved.
-3. Schedule the update weekly (Mondays 09:00) with Windows Task Scheduler. In PowerShell, from the repo folder:
-   ```powershell
-   $py = (Get-Command python).Source
-   schtasks /Create /TN "F1 pit-wall update" /SC WEEKLY /D MON /ST 09:00 /F /TR "cmd /c cd /d `"$PWD`" && `"$py`" scripts\update_site.py"
-   ```
-   Run it now with `schtasks /Run /TN "F1 pit-wall update"`. If the PC was off, the next run catches up, since it builds every missing race.
+The Team optimiser loads current prices from the F1 Fantasy game automatically. Open *Prices and points predictions* to change where they come from:
+
+| Source | What it is |
+|---|---|
+| **My saved prices** | Your own table, saved with the *Save as my prices* button to `data/my_fantasy.csv`. It loads automatically next time and is git-ignored, so your picks stay private. |
+| **F1 Fantasy game** | Current prices from the game's public gameweek feed. The app finds the newest gameweek by itself. No login needed. |
+| **Upload a CSV** | Any file with the columns `name,type,price,expected_points`. `type` is `driver` or `constructor`. |
+
+You can edit any cell in the table. Expected points can come from:
+
+- **Fantasy points: recent form** (the default for game prices): each driver's and team's average F1 Fantasy score over the last few rounds, from the game's own scoring.
+- **Fantasy points: season average**: season fantasy points divided by rounds played.
+- **Real championship points**: average race and sprint points over the last few races. It's a rougher guide.
+- **Table values**: your own predictions, typed in or uploaded.
+
+In an uploaded CSV, write driver names as first name and surname so the app can match their photo. Budget, team size and the boost multiplier are settings on the page, so you can follow rule changes.
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| "F1's timing server needs you to be signed in" | Add your login to `.env` (see *Sign in to F1*), or run `python -m pitwall.login`, then reload the page. |
+| Season page is empty for a moment | The Jolpica API limits requests (about 4 a second, 500 an hour). The app retries automatically; reload after a minute if it persists. |
+| Track lab says the laps differ in length | The circuit layout changed between those seasons. Corners follow the first lap, so compare with care. |
+| `streamlit` is not recognised | Activate the virtual environment, or run `python -m streamlit run app.py`. |
+| Port 8501 is in use | `streamlit run app.py --server.port 8502` |
+| A race shows old or partial data | Data can take a few hours to settle after a race. Delete that race's folder in `cache/` and reload. |
+| Driver photos don't show | They load from formula1.com in your browser, so you need an internet connection. Drivers with no photo on record show their initials. |
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+The tests use synthetic data, so they run offline.
 
 ## Project layout
+
 ```
+app.py                       entry point: sidebar, season picker, page navigation
 pitwall/
-  data.py              shared FastF1 loading + caching
-  debrief/charts.py    chart functions
-  debrief/build.py     builds race pages + site index
-  strategy/model.py    tyre models, strategy search, undercut calc
-  strategy/analyse.py  CLI
-  fantasy/optimiser.py team optimiser (SciPy MILP)
-scripts/update_site.py build missing races locally, commit, push
-site/                  generated GitHub Pages site
-tests/                 offline tests with synthetic race data
+  data.py                    FastF1 + Jolpica loading, cache, .env, sign-in status
+  login.py                   `python -m pitwall.login`
+  corners.py                 corner zones, apex/brake/time per corner, mini-sector leaders
+  season.py                  standings, points progression, head-to-heads, form
+  race.py                    stints, gaps, race pace, places gained
+  compare.py                 telemetry, time delta, mini-sector dominance
+  fantasy/optimiser.py       the team optimiser (integer linear programme)
+  fantasy/sources.py         saved prices and the F1 Fantasy game feed
+  ui/
+    theme.py                 CSS, chart template, cards, tables, tiles
+    store.py                 cached data access, driver and team lookups
+    charts.py                track maps with corner numbers, telemetry stacks
+    season_page.py  race_page.py  compare_page.py  track_page.py  fantasy_page.py
+.streamlit/config.toml       dark theme and font
+.env.example                 template for your F1 login (copy to .env)
+assets/logo.svg              sidebar logo
 ```
 
-## Roadmap
-- [ ] Interactive charts (Plotly) on the site
-- [ ] Strategy page per race: predicted best plan vs what teams actually did
-- [ ] Expected fantasy points estimated from recent form instead of manual input
-- [ ] Tyre cliff (quadratic) model and per-track pit loss table
+---
 
-## Data and disclaimer
-Data comes from [FastF1](https://github.com/theOehrly/Fast-F1) and the [Jolpica-F1](https://github.com/jolpica/jolpica-f1) API. This is an unofficial project, not associated with Formula 1 or the FIA.
-
-MIT licensed.
+Unofficial fan project, not associated with Formula 1 or its companies. F1, FORMULA 1 and related marks are trademarks of Formula One Licensing B.V. Driver photos are loaded from formula1.com at view time and aren't stored in this repo.

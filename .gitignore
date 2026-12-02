@@ -4,3 +4,8 @@ cache/
 .venv/
 .pytest_cache/
 logs/
+.streamlit/secrets.toml
+
+# your F1 login and personal fantasy prices: never commit
+.env
+data/my_fantasy.csv
