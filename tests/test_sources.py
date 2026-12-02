@@ -30,11 +30,6 @@ def test_save_and_load_round_trip(tmp_path, monkeypatch):
                                         "expected_points": 50.0}]
 
 
-def test_example_csv_is_valid():
-    df = sources.load_example()
-    assert set(df["type"]) == {"driver", "constructor"} and df["price"].notna().all()
-
-
 def test_dotenv_ignores_blank_values_and_keeps_real_env(tmp_path, monkeypatch):
     (tmp_path / ".env").write_text("F1_USERNAME=\nF1_PASSWORD=secret\nPITWALL_TEST=from_file\n")
     monkeypatch.setattr(data, "ROOT", tmp_path)

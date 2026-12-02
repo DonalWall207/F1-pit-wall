@@ -1,4 +1,4 @@
-"""Where fantasy prices come from: your saved table, the F1 Fantasy game's public feed, or the example CSV.
+"""Where fantasy prices come from: your saved table or the F1 Fantasy game's public feed.
 
 Your edits are saved to data/my_fantasy.csv (git-ignored), so they survive restarts
 and stay out of the repo.
@@ -10,7 +10,6 @@ from pathlib import Path
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[2]
-EXAMPLE = ROOT / "data" / "fantasy.csv"
 SAVED = ROOT / "data" / "my_fantasy.csv"
 COLUMNS = ["name", "type", "price", "expected_points"]
 
@@ -32,10 +31,6 @@ def clean(df: pd.DataFrame) -> pd.DataFrame:
     df["price"] = pd.to_numeric(df["price"], errors="coerce")
     df["expected_points"] = pd.to_numeric(df["expected_points"], errors="coerce")
     return df[df["name"] != ""].reset_index(drop=True)
-
-
-def load_example() -> pd.DataFrame:
-    return clean(pd.read_csv(EXAMPLE, comment="#"))
 
 
 def load_saved() -> pd.DataFrame | None:

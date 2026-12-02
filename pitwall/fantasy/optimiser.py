@@ -3,14 +3,11 @@
 Pick N drivers + M constructors under a budget to maximise expected points,
 with one driver getting a points multiplier (the "boost" chip).
 
-    python -m pitwall.fantasy.optimiser data/fantasy.csv --budget 100
-
-CSV columns: name, type (driver|constructor), price, expected_points
-Rules change between seasons, so team size, budget and boost are all flags.
+Input columns: name, type (driver|constructor), price, expected_points.
+Rules change between seasons, so team size, budget and boost are all parameters.
 """
 from __future__ import annotations
 
-import argparse
 from dataclasses import dataclass
 
 import numpy as np
@@ -75,26 +72,3 @@ def optimise(df: pd.DataFrame, budget: float = 100.0, n_drivers: int = 5,
         cost=float(price[x].sum()),
         expected_points=float(-res.fun),
     )
-
-
-def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("csv")
-    ap.add_argument("--budget", type=float, default=100.0)
-    ap.add_argument("--drivers", type=int, default=5)
-    ap.add_argument("--constructors", type=int, default=2)
-    ap.add_argument("--boost", type=float, default=2.0)
-    ap.add_argument("--must-have", nargs="*", default=[])
-    ap.add_argument("--exclude", nargs="*", default=[])
-    a = ap.parse_args()
-
-    df = pd.read_csv(a.csv, comment="#")
-    t = optimise(df, a.budget, a.drivers, a.constructors, a.boost, a.must_have, a.exclude)
-    print(f"Drivers:      {', '.join(d + (' (x%g)' % a.boost if d == t.boosted else '') for d in t.drivers)}")
-    print(f"Constructors: {', '.join(t.constructors)}")
-    print(f"Cost:         {t.cost:.1f} / {a.budget}")
-    print(f"Expected pts: {t.expected_points:.1f}")
-
-
-if __name__ == "__main__":
-    main()

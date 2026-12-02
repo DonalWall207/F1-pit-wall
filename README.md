@@ -61,7 +61,7 @@ F1_PASSWORD=your-password
 python -m pitwall.login
 ```
 
-Without a sign-in, the **Season** page and the **Team optimiser** still work, because they use the open Jolpica API. Any race you have already downloaded also keeps working.
+Without a sign-in, the **Season** page and the **Team optimiser** still work, because they use the open Jolpica API and the game's public feed. Any race you have already downloaded also keeps working.
 
 ## Run it
 
@@ -75,14 +75,13 @@ The first time you open a race it downloads the data, which takes up to a minute
 
 ## Fantasy prices
 
-Open *Prices and points predictions* on the Team optimiser page and choose where prices come from:
+The Team optimiser loads current prices from the F1 Fantasy game automatically. Open *Prices and points predictions* to change where they come from:
 
 | Source | What it is |
 |---|---|
 | **My saved prices** | Your own table, saved with the *Save as my prices* button to `data/my_fantasy.csv`. It loads automatically next time and is git-ignored, so your picks stay private. |
 | **F1 Fantasy game** | Current prices from the game's public gameweek feed. The app finds the newest gameweek by itself. No login needed. |
 | **Upload a CSV** | Any file with the columns `name,type,price,expected_points`. `type` is `driver` or `constructor`. |
-| **Example** | `data/fantasy.csv`, which has made-up numbers. |
 
 You can edit any cell in the table. Expected points can come from:
 
@@ -91,13 +90,7 @@ You can edit any cell in the table. Expected points can come from:
 - **Real championship points**: average race and sprint points over the last few races. It's a rougher guide.
 - **Table values**: your own predictions, typed in or uploaded.
 
-Write driver names as first name and surname so the app can match their photo. Budget, team size and the boost multiplier are settings on the page, so you can follow rule changes.
-
-There's also a command-line version:
-
-```bash
-python -m pitwall.fantasy.optimiser data/fantasy.csv --budget 100 --must-have "Lando Norris" --exclude "Red Bull"
-```
+In an uploaded CSV, write driver names as first name and surname so the app can match their photo. Budget, team size and the boost multiplier are settings on the page, so you can follow rule changes.
 
 ## Troubleshooting
 
@@ -132,7 +125,7 @@ pitwall/
   race.py                    stints, gaps, race pace, places gained
   compare.py                 telemetry, time delta, mini-sector dominance
   fantasy/optimiser.py       the team optimiser (integer linear programme)
-  fantasy/sources.py         saved prices, F1 Fantasy feed, example CSV
+  fantasy/sources.py         saved prices and the F1 Fantasy game feed
   ui/
     theme.py                 CSS, chart template, cards, tables, tiles
     store.py                 cached data access, driver and team lookups
@@ -140,7 +133,7 @@ pitwall/
     season_page.py  race_page.py  compare_page.py  track_page.py  fantasy_page.py
 .streamlit/config.toml       dark theme and font
 .env.example                 template for your F1 login (copy to .env)
-data/fantasy.csv             example fantasy prices
+assets/logo.svg              sidebar logo
 ```
 
 ---

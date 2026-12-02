@@ -100,14 +100,13 @@ SOURCES = {
     "saved": "My saved prices",
     "feed": "F1 Fantasy game",
     "upload": "Upload a CSV",
-    "example": "Example (made-up numbers)",
 }
 
 
 def prices_panel(year: int) -> pd.DataFrame | None:
     """Pick where prices come from, optionally fill points from real form, edit, and save."""
     saved = sources.load_saved()
-    options = (["saved"] if saved is not None else []) + ["feed", "upload", "example"]
+    options = (["saved"] if saved is not None else []) + ["feed", "upload"]
     with st.expander("Prices and points predictions", expanded=saved is None, icon=":material/table_edit:"):
         src = st.segmented_control("Prices from", options, default=options[0], format_func=SOURCES.get,
                                    key="price_source") or options[0]
@@ -119,7 +118,8 @@ def prices_panel(year: int) -> pd.DataFrame | None:
             try:
                 pool, stamp, gameweek = feed_prices(gameday_hint())
             except Exception as exc:
-                st.error(f"Couldn't reach the F1 Fantasy feed ({exc}). Try another source.")
+                st.error(f"Couldn't reach the F1 Fantasy feed ({exc}). Check your internet connection, "
+                         "or upload a CSV.")
                 return None
             age = (pd.Timestamp.utcnow().tz_localize(None) - stamp).days if stamp is not None else None
             note = (f"Prices from the F1 Fantasy game, gameweek {gameweek}"
@@ -128,15 +128,12 @@ def prices_panel(year: int) -> pd.DataFrame | None:
                 st.warning(f"The game's feed hasn't updated for {age} days, so prices may be out of date. "
                            "Check them against the game, edit any that changed, then save.",
                            icon=":material/schedule:")
-        elif src == "upload":
+        else:
             up = st.file_uploader("CSV with columns name, type, price, expected_points", type="csv")
             if up is None:
                 st.info("Choose a CSV file to load.")
                 return None
             pool = sources.clean(pd.read_csv(up, comment="#"))
-        else:
-            pool = sources.load_example()
-            note = "Made-up example numbers."
 
         blank = pool["expected_points"].isna().all()
         modes = [m for m in POINTS if not (blank and m == "table")]  # nothing to use if the table has no points
