@@ -1,6 +1,7 @@
-fastf1>=3.4
+fastf1>=3.9
 pandas
 numpy
 scipy>=1.9
-streamlit>=1.40
-plotly
+streamlit>=1.50
+plotly>=5.20
+platformdirs

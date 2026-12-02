@@ -4,3 +4,4 @@ cache/
 .venv/
 .pytest_cache/
 logs/
+.streamlit/secrets.toml
